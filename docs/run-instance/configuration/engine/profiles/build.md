@@ -39,6 +39,51 @@ Properties beneath `ors.engine.profiles.<PROFILE-NAME>.build.encoder_options`:
 | use_acceleration         | boolean | car, hgv         | Models how a vehicle would accelerate on the road segment to the maximum allowed speed. In practice it reduces speed on shorter road segments such as ones between nearby intersections in a city                                                                                                                                                                                                                | `true`        |
 | enable_custom_models     | boolean | *                | Enables whether the profile is prepared to support custom models. Also see the corresponding parameter `allow_custom_models` in the [service properties](./service.md).                                                                                                                                                                                                                                          | `false`       |
 
+### External electric-bike profile
+
+Set `ORS_ELECTROBIKE_CONFIG` to a JSON file path for both import and serving. Without the variable,
+`cycling-electric` keeps its built-in ORS settings. A missing or invalid file stops initialization.
+
+All nine fields are required. The three tables override the common bicycle speeds. The lists replace
+the electric-bike additions while preserving shared bicycle rules. All speeds are whole km/h from 1 to 30.
+OSM access rules, pushing sections and speed limits still apply. The mean speed is used for reach factor.
+The downhill limit has no effect when elevation is disabled.
+
+```json
+{
+  "mean_speed": 16,
+  "downhill_max_speed": 28,
+  "prefer_highway": ["cycleway"],
+  "avoid_highway": ["primary"],
+  "block_by_default_barriers": ["kissing_gate"],
+  "pushing_sections": ["steps", "footway"],
+  "highway": {"residential": 17, "steps": 3},
+  "surface": {"asphalt": 19},
+  "tracktype": {"grade1": 15}
+}
+```
+
+For a configuration that enables `cycling-electric`, build into a fresh directory and keep the profile
+with the graph. Run the following commands from the repository root with Java 25 and a packaged JAR.
+
+```sh
+export ORS_CONFIG_LOCATION="$PWD/ors-config.yml"
+mkdir -p output
+release=$(mktemp -d "$PWD/output/graph.XXXXXXXX")
+cp profile.json "$release/profile.json"
+export ORS_ELECTROBIKE_CONFIG="$release/profile.json"
+java -jar ors-api/target/ors.jar --server.address=127.0.0.1 --server.port=0 \
+  --ors.engine.preparation-mode=true --ors.engine.preparation-type=FOLDER \
+  --ors.engine.profile-default.graph-path="$release/graphs" \
+  --ors.engine.profiles.cycling-electric.build.source-file="$PWD/map.osm.pbf"
+```
+
+Use the same graph path and profile snapshot when starting the server. GraphHopper stores the SHA-256
+of the exact JSON bytes in the encoder properties and rejects a different file, including formatting changes.
+Each profile change requires a new graph. The same JAR can build and serve successive graphs.
+The external profile uses five bits per speed with a 1 km/h step. Keep older graphs paired with their
+original engine and profile for rollback.
+
 ## `preparation`
 
 Properties beneath `ors.engine.profiles.<PROFILE-NAME>.build.preparation`:
