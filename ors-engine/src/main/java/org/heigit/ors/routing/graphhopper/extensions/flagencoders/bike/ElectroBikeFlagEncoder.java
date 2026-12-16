@@ -13,22 +13,56 @@
  */
 package org.heigit.ors.routing.graphhopper.extensions.flagencoders.bike;
 
+import com.graphhopper.reader.ReaderWay;
 import com.graphhopper.util.PMap;
 import org.heigit.ors.routing.graphhopper.extensions.flagencoders.FlagEncoderNames;
 
+import java.nio.file.Path;
+
 public class ElectroBikeFlagEncoder extends CommonBikeFlagEncoder {
-    private static final int MEAN_SPEED = 20;
+    private final ElectroBikeConfig config;
+    private final String configHash;
 
     public ElectroBikeFlagEncoder(PMap properties) {
+        this(properties, System.getenv("ORS_ELECTROBIKE_CONFIG"));
+    }
+
+    ElectroBikeFlagEncoder(PMap properties, String path) {
         this((int) properties.getLong("speed_bits", 4) + (properties.getBool("consider_elevation", false) ? 1 : 0),
                 properties.getLong("speed_factor", 2),
-                properties.getBool("turn_costs", false) ? 1 : 0, properties.getBool("consider_elevation", false));
+                properties.getBool("turn_costs", false) ? 1 : 0, properties.getBool("consider_elevation", false),
+                path == null ? null : ElectroBikeConfig.load(Path.of(path)));
         setProperties(properties);
     }
 
     public ElectroBikeFlagEncoder(int speedBits, double speedFactor, int maxTurnCosts, boolean considerElevation) {
-        super(speedBits, speedFactor, maxTurnCosts, considerElevation);
+        this(speedBits, speedFactor, maxTurnCosts, considerElevation, null);
+    }
 
+    private ElectroBikeFlagEncoder(int speedBits, double speedFactor, int maxTurnCosts,
+                                   boolean considerElevation, ElectroBikeConfig.Loaded loaded) {
+        // Five bits cover the full 1..30 km/h range without rounding odd speeds.
+        super(loaded == null ? speedBits : 5, loaded == null ? speedFactor : 1, maxTurnCosts, considerElevation);
+        config = loaded == null ? null : loaded.profile();
+        configHash = loaded == null ? null : loaded.sha256();
+        setSpecificClassBicycle("touring");
+        if (config == null) {
+            applyDefaults();
+        } else {
+            config.highway().forEach(this::setHighwaySpeed);
+            config.surface().forEach(this::setSurfaceSpeed);
+            config.tracktype().forEach(this::setTrackTypeSpeed);
+            preferHighwayTags.addAll(config.preferHighway());
+            avoidHighwayTags.addAll(config.avoidHighway());
+            blockByDefaultBarriers.addAll(config.blockByDefaultBarriers());
+            config.pushingSections().forEach(this::addPushingSection);
+            if (considerElevation) {
+                maxPossibleSpeed = config.downhillMaxSpeed();
+            }
+        }
+    }
+
+    private void applyDefaults() {
         preferHighwayTags.add("service");
         preferHighwayTags.add("tertiary");
         preferHighwayTags.add("tertiary_link");
@@ -102,17 +136,32 @@ public class ElectroBikeFlagEncoder extends CommonBikeFlagEncoder {
         avoidHighwayTags.add("secondary_link");
 
         blockByDefaultBarriers.add("kissing_gate");
-
-        setSpecificClassBicycle("touring");
     }
 
+    @Override
+    protected String getPropertiesString() {
+        // GraphHopper compares these properties when reopening an existing graph.
+        String properties = super.getPropertiesString();
+        return configHash == null ? properties : properties + "|profile_sha256=" + configHash;
+    }
+
+    @Override
+    int getSpeed(ReaderWay way) {
+        // The common encoder handles stairs before consulting the speed tables.
+        if (config != null && way.hasTag(KEY_HIGHWAY, KEY_STEPS)) {
+            return config.highway().getOrDefault(KEY_STEPS, PUSHING_SECTION_SPEED / 2);
+        }
+        return super.getSpeed(way);
+    }
+
+    @Override
     public double getMeanSpeed() {
-        return MEAN_SPEED;
+        return config == null ? 20 : config.meanSpeed();
     }
 
     @Override
     protected double getDownhillMaxSpeed() {
-        return 30;
+        return config == null ? 30 : config.downhillMaxSpeed();
     }
 
     @Override

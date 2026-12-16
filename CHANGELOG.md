@@ -30,8 +30,6 @@ Releasing is documented in RELEASE.md
 ### Added
 
 ### Changed
-- replace the MinIO test container with rustfs in the graph repo client tests, matching the production repository backend ([#2427](https://github.com/GIScience/openrouteservice/issues/2427))
-- replaced minio dependency with awssdk:s3 ([#2420](https://github.com/GIScience/openrouteservice/issues/2420))
 
 ### Deprecated
 
@@ -41,6 +39,87 @@ Releasing is documented in RELEASE.md
 
 ### Security
 
+
+## [10.2.0] - 2026-12-09
+
+### Added
+- experimental rest point routing for walking and wheelchair profiles: routes pass rest points such as benches, read from the new build property `foot_rest_data` and requested with the hidden `profile_params` options `rest_threshold` and `rest_penalty` ([#2325](https://github.com/GIScience/openrouteservice/pull/2325))
+
+### Fixed
+- negative OSM way IDs no longer fail the graph build when the `osm_way_id` encoded value (`OsmId` storage) is enabled; they are stored as 0 and a warning is logged ([#2396](https://github.com/GIScience/openrouteservice/issues/2396))
+- avoid null-pointer exceptions in way distance calculations for incomplete regional extracts ([#2473](https://github.com/GIScience/openrouteservice/issues/2473))
+
+
+## [10.1.2] - 2026-12-08
+
+### Added
+- document `preparation.methods.fastisochrones` in the YAML config docs and example files ([#1751](https://github.com/GIScience/openrouteservice/issues/1751))
+- documentation of Docker container healthcheck states ([#1956](https://github.com/GIScience/openrouteservice/issues/1956))
+
+### Changed
+- document Conventional Commits requirements for commit messages and PR titles in the contribution guidelines ([#1680](https://github.com/GIScience/openrouteservice/issues/1680))
+
+### Security
+- update the embedded Tomcat to 11.0.29, fixing CVE-2026-116830, CVE-2026-118028, CVE-2026-121649, CVE-2026-116600 and six further CVEs ([#2528](https://github.com/GIScience/openrouteservice/pull/2528))
+- update the distroless base of the slim image, fixing CVE-2026-107494 and CVE-2026-124709 in OpenSSL and CVE-2026-124851 in zstd ([#2530](https://github.com/GIScience/openrouteservice/pull/2530))
+
+
+## [10.1.1] - 2026-11-18
+
+### Changed
+- custom model conditions no longer accept bitwise and shift operators or unchecked method arguments ([#2494](https://github.com/GIScience/openrouteservice/pull/2494))
+
+### Fixed
+- custom model conditions spanning several lines or containing tabs or unicode escapes ([#2494](https://github.com/GIScience/openrouteservice/pull/2494))
+
+### Security
+- update the distroless base of the slim image, fixing CVE-2026-85091 in zlib ([#2498](https://github.com/GIScience/openrouteservice/pull/2498))
+- fix arbitrary code execution through a custom model condition, GHSA-mg8w-mq9r-f9c6, by updating graphhopper to v4.17.0 ([#2494](https://github.com/GIScience/openrouteservice/pull/2494))
+- update the JVM in the Docker images to Corretto 25.0.5.1.2 ([#2495](https://github.com/GIScience/openrouteservice/pull/2495))
+
+
+## [10.1.0] - 2026-10-13
+
+### Added
+- integration test loading graphs into the slim image from an S3 repository ([#2437](https://github.com/GIScience/openrouteservice/pull/2437))
+
+### Changed
+- migrate countries and borders storage to encoded values ([#2281](https://github.com/GIScience/openrouteservice/pull/2281))
+- update maven-install-plugin and maven-deploy-plugin to the Spring Boot managed versions ([#2439](https://github.com/GIScience/openrouteservice/pull/2439))
+- migrate wheelchair attributes storage to encoded values ([#2284](https://github.com/GIScience/openrouteservice/pull/2284))
+- increase graphVersion to 7 because graphs built with v10.0.1 (graphVersion=6) cannot be loaded ([#2281](https://github.com/GIScience/openrouteservice/pull/2281))
+
+### Removed
+- leftover `okhttp-jvm` dependency ([#2437](https://github.com/GIScience/openrouteservice/pull/2437))
+- JUnit libraries from the ors jar ([#2439](https://github.com/GIScience/openrouteservice/pull/2439))
+
+### Fixed
+- fix failing application start when local graphs have wrong graph version, e.g. after ors upgrade ([#2438](https://github.com/GIScience/openrouteservice/issues/2438))
+- avoid `NullPointerException`s in the PostgreSQL statistics provider when the optional `password` or `port` is not configured: an unset `password` now lets pgjdbc read it from the file named by `PGPASSFILE` (e.g. a mounted Docker/Podman secret), an unset `port` defaults to 5432 ([#2450](https://github.com/GIScience/openrouteservice/pull/2450))
+- slim image failing to download graphs from S3 repositories ([#2437](https://github.com/GIScience/openrouteservice/pull/2437))
+- ors-test-scenarios tests being skipped due to a `logback-classic` version mismatch ([#2437](https://github.com/GIScience/openrouteservice/pull/2437))
+- `integrationTests` Maven profile not selecting any tests ([#2437](https://github.com/GIScience/openrouteservice/pull/2437))
+- integration tests failing to build their builder images ([#2437](https://github.com/GIScience/openrouteservice/pull/2437))
+- ors-benchmark using a different surefire version than the other modules ([#2439](https://github.com/GIScience/openrouteservice/pull/2439))
+- custom models being ignored in round-trip routing ([#2443](https://github.com/GIScience/openrouteservice/pull/2443))
+- inconsistent unit conversion of kerb heights in WheelchairGraphStorageBuilder ([#2444](https://github.com/GIScience/openrouteservice/pull/2444))
+- Jackson 2 modules in the ors jar on mixed versions ([#2452](https://github.com/GIScience/openrouteservice/pull/2452))
+
+### Security
+- update Jackson 3 to 3.1.7 due to [CVE-2026-91776](https://www.cve.org/CVERecord?id=CVE-2026-91776) and [CVE-2026-91777](https://www.cve.org/CVERecord?id=CVE-2026-91777) ([#2452](https://github.com/GIScience/openrouteservice/pull/2452))
+- update golang base image with CVE fixes ([#2453](https://github.com/GIScience/openrouteservice/pull/2453))
+
+## [10.0.1] - 2026-09-23
+
+### Added
+- add workflow steps checking graph compatibility with latest release
+- add documentation of latest v9 version
+
+### Changed
+- replace the MinIO test container with rustfs in the graph repo client tests, matching the production repository backend ([#2427](https://github.com/GIScience/openrouteservice/issues/2427))
+- replace minio dependency with awssdk:s3 ([#2420](https://github.com/GIScience/openrouteservice/issues/2420))
+- increase graphVersion to 6 because graphs built with v9.10.0 (graphVersion=5) cannot be loaded
+- change indentation and numbering in RELEASE.md and add sentence about adding pinned documentation of previous latest release
 
 ## [10.0.0] - 2026-09-16
 
@@ -1156,7 +1235,12 @@ are attached to roads. ([Issue #162](https://github.com/GIScience/openrouteservi
 - Consider turn restrictions if optimized=false is passed.
 
 
-[unreleased]: https://github.com/GIScience/openrouteservice/compare/v10.0.0...HEAD
+[unreleased]: https://github.com/GIScience/openrouteservice/compare/v10.2.0...HEAD
+[10.2.0]: https://github.com/GIScience/openrouteservice/compare/v10.1.2...v10.2.0
+[10.1.2]: https://github.com/GIScience/openrouteservice/compare/v10.1.1...v10.1.2
+[10.1.1]: https://github.com/GIScience/openrouteservice/compare/v10.1.0...v10.1.1
+[10.1.0]: https://github.com/GIScience/openrouteservice/compare/v10.0.1...v10.1.0
+[10.0.1]: https://github.com/GIScience/openrouteservice/compare/v10.0.0...v10.0.1
 [10.0.0]: https://github.com/GIScience/openrouteservice/compare/v9.10.0...v10.0.0
 [9.10.0]: https://github.com/GIScience/openrouteservice/compare/v9.9.0...v9.10.0
 [9.9.0]: https://github.com/GIScience/openrouteservice/compare/v9.8.0...v9.9.0

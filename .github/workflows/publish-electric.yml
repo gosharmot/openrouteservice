@@ -1,0 +1,112 @@
+name: Publish electric-bike ORS to GHCR
+
+on:
+  push:
+    branches: [release/ors-10.2.0-electric]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-electric-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/gosharmot/openrouteservice
+  VERSION: 10.2.0-electric
+
+jobs:
+  build:
+    if: github.repository == 'gosharmot/openrouteservice' && github.ref == 'refs/heads/release/ors-10.2.0-electric'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: publish
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha,scope=electric-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=electric-${{ matrix.arch }}
+      - name: Build a small graph with the external profile
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          cat > "$dir/profile.json" <<'JSON'
+          {
+            "mean_speed": 16, "downhill_max_speed": 28,
+            "prefer_highway": [], "avoid_highway": [],
+            "block_by_default_barriers": [], "pushing_sections": ["steps"],
+            "highway": {"residential": 17, "steps": 3},
+            "surface": {"asphalt": 19}, "tracktype": {"grade1": 15}
+          }
+          JSON
+          docker run --rm --entrypoint java -v "$dir:/test" \
+            -e ORS_ELECTROBIKE_CONFIG=/test/profile.json \
+            "$IMAGE:sha-$GITHUB_SHA-${{ matrix.arch }}" \
+            -Xmx2g -jar /ors.jar --server.port=0 \
+            --ors.engine.preparation-mode=true --ors.engine.preparation-type=FOLDER \
+            --ors.engine.profile-default.graph-path=/test/graphs \
+            --ors.engine.profiles.cycling-electric.enabled=true \
+            --ors.engine.profiles.cycling-electric.build.elevation=false \
+            --ors.engine.profiles.cycling-electric.build.encoder-options.consider-elevation=false \
+            --ors.engine.profiles.cycling-electric.build.encoder-options.turn-costs=false \
+            --ors.engine.profiles.cycling-electric.build.preparation.methods.lm.enabled=false \
+            --ors.engine.profiles.cycling-electric.build.source-file=/heidelberg.test.pbf
+          graph="$dir/graphs/cycling-electric"
+          test -s "$graph/edges"
+          grep -aF 'speed_factor=1.0|speed_bits=5' "$graph/properties"
+          grep -aF "profile_sha256=$(sha256sum "$dir/profile.json" | cut -d' ' -f1)" "$graph/properties"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the tested image
+        run: docker push "$IMAGE:sha-$GITHUB_SHA-${{ matrix.arch }}"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify both platforms
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:$VERSION" \
+            "$IMAGE:sha-$GITHUB_SHA-amd64" "$IMAGE:sha-$GITHUB_SHA-arm64"
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw > index.json
+          docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --raw | cmp index.json -
+          jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' index.json
+          docker pull "$IMAGE:$VERSION"
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:$VERSION")" = "$GITHUB_SHA"
+          docker buildx imagetools inspect "$IMAGE:$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
