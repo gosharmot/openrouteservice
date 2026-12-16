@@ -27,20 +27,18 @@ COPY pom.xml /tmp/ors/pom.xml
 COPY ors-report-aggregation/pom.xml /tmp/ors/ors-report-aggregation/pom.xml
 COPY ors-test-scenarios/pom.xml /tmp/ors/ors-test-scenarios/pom.xml
 COPY ors-benchmark/pom.xml /tmp/ors/ors-benchmark/pom.xml
-COPY mvnw /tmp/ors/mvnw
-COPY .mvn /tmp/ors/.mvn
 
-# Download dependencies
+# Use Maven from the pinned build image instead of downloading it again.
 ARG MAVEN_OPTS="-Dmaven.repo.local=/root/.m2/repository"
 ENV MAVEN_OPTS="${MAVEN_OPTS}"
-RUN ./mvnw -pl 'ors-api,ors-engine' -q \
+RUN mvn -pl 'ors-api,ors-engine' -q \
     dependency:resolve dependency:resolve-plugins -Dmaven.test.skip=true > /dev/null || true
 
 COPY ors-api /tmp/ors/ors-api
 COPY ors-engine /tmp/ors/ors-engine
 
 # Build the project
-RUN ./mvnw -pl 'ors-api,ors-engine' \
+RUN mvn -pl 'ors-api,ors-engine' \
     -q clean package -DskipTests -Dmaven.test.skip=true
 
 FROM docker.io/golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build-go
