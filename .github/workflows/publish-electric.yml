@@ -2,7 +2,7 @@ name: Publish electric-bike ORS to GHCR
 
 on:
   push:
-    branches: [release/ors-10.2.0-electric]
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -17,7 +17,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'gosharmot/openrouteservice' && github.ref == 'refs/heads/release/ors-10.2.0-electric'
+    if: github.repository == 'gosharmot/openrouteservice' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
@@ -32,6 +32,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
+      - name: Set the platform tag
+        run: echo "ARCH_IMAGE=$IMAGE:$VERSION.$GITHUB_RUN_NUMBER-${{ matrix.arch }}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -42,11 +44,11 @@ jobs:
           target: publish
           platforms: linux/${{ matrix.arch }}
           load: true
-          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}-${{ matrix.arch }}
+          tags: ${{ env.ARCH_IMAGE }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.version=${{ env.VERSION }}.${{ github.run_number }}
           cache-from: type=gha,scope=electric-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=electric-${{ matrix.arch }}
       - name: Build a small graph with the external profile
@@ -64,7 +66,7 @@ jobs:
           JSON
           docker run --rm --entrypoint java -v "$dir:/test" \
             -e ORS_ELECTROBIKE_CONFIG=/test/profile.json \
-            "$IMAGE:sha-$GITHUB_SHA-${{ matrix.arch }}" \
+            "$ARCH_IMAGE" \
             -Xmx2g -jar /ors.jar --server.port=0 \
             --ors.engine.preparation-mode=true --ors.engine.preparation-type=FOLDER \
             --ors.engine.profile-default.graph-path=/test/graphs \
@@ -84,7 +86,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push the tested image
-        run: docker push "$IMAGE:sha-$GITHUB_SHA-${{ matrix.arch }}"
+        run: docker push "$ARCH_IMAGE"
 
   publish:
     needs: build
@@ -102,11 +104,14 @@ jobs:
       - name: Publish and verify both platforms
         run: |
           set -euo pipefail
-          docker buildx imagetools create -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:$VERSION" \
-            "$IMAGE:sha-$GITHUB_SHA-amd64" "$IMAGE:sha-$GITHUB_SHA-arm64"
-          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw > index.json
-          docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --raw | cmp index.json -
+          image="$IMAGE:$VERSION.$GITHUB_RUN_NUMBER"
+          docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"
+          docker buildx imagetools inspect "$image" --raw > index.json
           jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' index.json
-          docker pull "$IMAGE:$VERSION"
-          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:$VERSION")" = "$GITHUB_SHA"
-          docker buildx imagetools inspect "$IMAGE:$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker pull "$image"
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$GITHUB_SHA"
+
+          # Update the rolling tag only after the numbered image passes verification.
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$image"
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw | cmp index.json -
+          docker buildx imagetools inspect "$image" | tee -a "$GITHUB_STEP_SUMMARY"
