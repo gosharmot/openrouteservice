@@ -32,8 +32,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
-      - name: Set the platform tag
-        run: echo "ARCH_IMAGE=$IMAGE:$VERSION.$GITHUB_RUN_NUMBER-${{ matrix.arch }}" >> "$GITHUB_ENV"
+      - name: Set the platform tag and isolate Docker credentials
+        run: |
+          echo "ARCH_IMAGE=$IMAGE:$VERSION.$GITHUB_RUN_NUMBER-${{ matrix.arch }}" >> "$GITHUB_ENV"
+          echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -95,7 +97,6 @@ jobs:
     permissions:
       packages: write
     steps:
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
