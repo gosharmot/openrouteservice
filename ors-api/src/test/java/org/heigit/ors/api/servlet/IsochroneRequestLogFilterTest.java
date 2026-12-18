@@ -52,6 +52,7 @@ class IsochroneRequestLogFilterTest {
         filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
             assertEquals(trace, ThreadContext.get("trace_id"));
             assertEquals(SPAN, ThreadContext.get("span_id"));
+            assertNull(ThreadContext.get("parent_span_id"));
         });
         assertNull(ThreadContext.get("trace_id"));
         assertNull(ThreadContext.get("span_id"));
@@ -65,8 +66,8 @@ class IsochroneRequestLogFilterTest {
         var response = new MockHttpServletResponse();
         traced.doFilter(request(trace + ":" + SPAN + ":0:3"), response, (req, res) -> {
             var server = Span.current();
-            assertEquals(SPAN, ThreadContext.get("span_id"));
-            assertEquals(server.getSpanContext().getSpanId(), ThreadContext.get("ors_span_id"));
+            assertEquals(server.getSpanContext().getSpanId(), ThreadContext.get("span_id"));
+            assertEquals(SPAN, ThreadContext.get("parent_span_id"));
             try (var ignored = IsochroneTracing.phase("Find edges")) {
                 assertNotSame(server, Span.current());
             }
@@ -85,7 +86,8 @@ class IsochroneRequestLogFilterTest {
         assertEquals("POST /v2/isochrones", event.getName());
         assertEquals(200L, event.getAttributes().get(AttributeKey.longKey("http_status")));
         assertTrue(event.getAttributes().get(AttributeKey.longKey("duration_ms")) >= 0);
-        assertNull(ThreadContext.get("ors_span_id"));
+        assertNull(ThreadContext.get("span_id"));
+        assertNull(ThreadContext.get("parent_span_id"));
         assertFalse(Span.current().getSpanContext().isValid());
     }
 
@@ -129,7 +131,8 @@ class IsochroneRequestLogFilterTest {
         assertEquals(StatusCode.ERROR, server.getStatus().getStatusCode());
         assertEquals(500L, server.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
         assertFalse(server.toString().contains("sensitive request details"));
-        assertNull(ThreadContext.get("ors_span_id"));
+        assertNull(ThreadContext.get("span_id"));
+        assertNull(ThreadContext.get("parent_span_id"));
         var duplicate = request(SPAN + ":" + SPAN + ":0:1");
         duplicate.addHeader(HEADER, SPAN + ":" + SPAN + ":0:1");
         traced.doFilter(duplicate, new MockHttpServletResponse(), (ignored, res) -> assertFalse(Span.current().isRecording()));

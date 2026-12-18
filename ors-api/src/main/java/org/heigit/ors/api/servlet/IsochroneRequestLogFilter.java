@@ -27,6 +27,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
@@ -71,8 +72,12 @@ public class IsochroneRequestLogFilter extends OncePerRequestFilter {
     private record Caller(String traceId, String spanId, boolean sampled) {
         private static final Caller NONE = new Caller("", "", false);
 
-        Map<String, String> fields() {
-            return this == NONE ? Map.of() : Map.of("trace_id", traceId, "span_id", spanId);
+        Map<String, String> fields(Span server) {
+            if (this == NONE)
+                return Map.of();
+            if (!server.isRecording())
+                return Map.of("trace_id", traceId, "span_id", spanId);
+            return Map.of("trace_id", traceId, "span_id", server.getSpanContext().getSpanId(), "parent_span_id", spanId);
         }
 
         Context parent(HttpServletRequest request) {
@@ -103,18 +108,18 @@ public class IsochroneRequestLogFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        Instant startedAt = Instant.now();
         long started = System.nanoTime();
         Caller caller = caller(request);
         Span server = caller.sampled() ? tracer.spanBuilder(OPERATION)
+                .setStartTimestamp(startedAt)
                 .setSpanKind(SpanKind.SERVER)
                 .setParent(caller.parent(request))
                 .setAttribute("http.request.method", "POST")
                 .setAttribute("http.route", "/v2/isochrones")
                 .startSpan() : Span.getInvalid();
         try (var scope = IsochroneTracing.activate(tracer, server);
-             var fields = CloseableThreadContext.putAll(caller.fields())) {
-            if (server.isRecording())
-                fields.put("ors_span_id", server.getSpanContext().getSpanId());
+             var fields = CloseableThreadContext.putAll(caller.fields(server))) {
             boolean completed = false;
             try {
                 chain.doFilter(request, response);
