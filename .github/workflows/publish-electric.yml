@@ -9,19 +9,34 @@ permissions: {}
 
 concurrency:
   group: publish-electric-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   IMAGE: ghcr.io/gosharmot/openrouteservice
-  VERSION: 10.2.0-electric
 
 jobs:
-  build:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >-
       github.repository == 'gosharmot/openrouteservice' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
     outputs:
       tag: ${{ steps.image.outputs.tag }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check tag selection
+        run: python3 -m unittest discover -s .github/utils -p test_electric_image_tag.py
+      - name: Select the image tag
+        id: image
+        run: python3 .github/utils/electric_image_tag.py >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
     permissions:
       contents: read
       packages: write
@@ -36,42 +51,41 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
-      - name: Set the platform tag and isolate Docker credentials
-        id: image
-        run: |
-          set -euo pipefail
-          tag="$VERSION"
-          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
-            branch="${GITHUB_REF_NAME#release/}"
-            # Keep release/ors-<version>-<name> tags short and Docker-compatible.
-            suffix="${branch#ors-$VERSION-}"
-            suffix="${suffix//[^a-zA-Z0-9_.-]/-}"
-            tag="$VERSION-${suffix:0:80}"
-          fi
-          tag="$tag.$GITHUB_RUN_NUMBER"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "ARCH_IMAGE=$IMAGE:$tag-${{ matrix.arch }}" >> "$GITHUB_ENV"
-          echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
+      - name: Isolate Docker credentials
+        run: echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
         with:
           context: .
           target: publish
           platforms: linux/${{ matrix.arch }}
-          load: true
-          tags: ${{ env.ARCH_IMAGE }}
+          # Stage by digest only. Neither architecture gets a public tag.
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+          sbom: false
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.image.outputs.tag }}
+            org.opencontainers.image.version=${{ needs.version.outputs.tag }}
           cache-from: type=gha,scope=electric-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=electric-${{ matrix.arch }}
       - name: Build a small graph with the external profile
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
+          ARCH_IMAGE="$IMAGE@$DIGEST"
+          docker pull "$ARCH_IMAGE"
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ARCH_IMAGE")" = "$GITHUB_SHA"
           dir=$(mktemp -d)
           cat > "$dir/profile.json" <<'JSON'
           {
@@ -98,16 +112,16 @@ jobs:
           test -s "$graph/edges"
           grep -aF 'speed_factor=1.0|speed_bits=5' "$graph/properties"
           grep -aF "profile_sha256=$(sha256sum "$dir/profile.json" | cut -d' ' -f1)" "$graph/properties"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+          echo "$DIGEST" > "$RUNNER_TEMP/${{ matrix.arch }}.digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push the tested image
-        run: docker push "$ARCH_IMAGE"
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}.digest
+          retention-days: 1
+          if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -118,21 +132,24 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
       - name: Publish and verify both platforms
         env:
-          TAG: ${{ needs.build.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
           image="$IMAGE:$TAG"
-          docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"
+          amd64=$(cat digests/amd64.digest)
+          arm64=$(cat digests/arm64.digest)
+          docker buildx imagetools create -t "$image" "$IMAGE@$amd64" "$IMAGE@$arm64"
           docker buildx imagetools inspect "$image" --raw > index.json
-          jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' index.json
-          docker pull "$image"
-          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$GITHUB_SHA"
-
-          # Update the rolling tag only after the numbered image passes verification.
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            docker buildx imagetools create -t "$IMAGE:$VERSION" "$image"
-            docker buildx imagetools inspect "$IMAGE:$VERSION" --raw | cmp index.json -
-          fi
+          jq -e --arg amd64 "$amd64" --arg arm64 "$arm64" '
+            (.manifests | length) == 2 and
+            ([.manifests[] | select(.platform.os == "linux") | {key: .platform.architecture, value: .digest}]
+              | from_entries) == {amd64: $amd64, arm64: $arm64}
+          ' index.json
           docker buildx imagetools inspect "$image" | tee -a "$GITHUB_STEP_SUMMARY"
