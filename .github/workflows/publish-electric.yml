@@ -2,7 +2,7 @@ name: Publish electric-bike ORS to GHCR
 
 on:
   push:
-    branches: [main, release/ors-10.2.0-electric-tracing]
+    branches: [main, 'release/*']
   workflow_dispatch:
 
 permissions: {}
@@ -13,13 +13,15 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/gosharmot/openrouteservice
-  VERSION: ${{ github.ref == 'refs/heads/main' && '10.2.0-electric' || '10.2.0-electric-tracing' }}
+  VERSION: 10.2.0-electric
 
 jobs:
   build:
     if: >-
       github.repository == 'gosharmot/openrouteservice' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/ors-10.2.0-electric-tracing')
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+    outputs:
+      tag: ${{ steps.image.outputs.tag }}
     permissions:
       contents: read
       packages: write
@@ -35,8 +37,20 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Set the platform tag and isolate Docker credentials
+        id: image
         run: |
-          echo "ARCH_IMAGE=$IMAGE:$VERSION.$GITHUB_RUN_NUMBER-${{ matrix.arch }}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          tag="$VERSION"
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            branch="${GITHUB_REF_NAME#release/}"
+            # Keep release/ors-<version>-<name> tags short and Docker-compatible.
+            suffix="${branch#ors-$VERSION-}"
+            suffix="${suffix//[^a-zA-Z0-9_.-]/-}"
+            tag="$VERSION-${suffix:0:80}"
+          fi
+          tag="$tag.$GITHUB_RUN_NUMBER"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ARCH_IMAGE=$IMAGE:$tag-${{ matrix.arch }}" >> "$GITHUB_ENV"
           echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -52,7 +66,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.VERSION }}.${{ github.run_number }}
+            org.opencontainers.image.version=${{ steps.image.outputs.tag }}
           cache-from: type=gha,scope=electric-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=electric-${{ matrix.arch }}
       - name: Build a small graph with the external profile
@@ -105,9 +119,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish and verify both platforms
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -euo pipefail
-          image="$IMAGE:$VERSION.$GITHUB_RUN_NUMBER"
+          image="$IMAGE:$TAG"
           docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"
           docker buildx imagetools inspect "$image" --raw > index.json
           jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' index.json
