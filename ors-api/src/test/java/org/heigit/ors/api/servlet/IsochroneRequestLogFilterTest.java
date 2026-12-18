@@ -75,6 +75,20 @@ class IsochroneRequestLogFilterTest {
     }
 
     @Test
+    void includesRequestsMissingTheProfile() {
+        var request = request(null);
+        request.setRequestURI("/ors/v2/isochrones");
+        assertFalse(filter.shouldNotFilter(request));
+    }
+
+    @Test
+    void skipsSimilarPaths() {
+        var request = request(null);
+        request.setRequestURI("/ors/v2/isochrones-other");
+        assertTrue(filter.shouldNotFilter(request));
+    }
+
+    @Test
     void skipsHealthChecksAndOtherEndpoints() {
         var request = request(null);
         request.setRequestURI("/ors/v2/health");

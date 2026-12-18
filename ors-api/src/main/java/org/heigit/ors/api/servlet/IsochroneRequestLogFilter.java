@@ -33,8 +33,11 @@ public class IsochroneRequestLogFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !"POST".equals(request.getMethod())
-                || !request.getRequestURI().startsWith(request.getContextPath() + "/v2/isochrones/");
+        if (!"POST".equals(request.getMethod()))
+            return true;
+        String path = request.getRequestURI();
+        String endpoint = request.getContextPath() + "/v2/isochrones";
+        return !path.equals(endpoint) && !path.startsWith(endpoint + "/");
     }
 
     private Map<String, String> traceFields(HttpServletRequest request) {
