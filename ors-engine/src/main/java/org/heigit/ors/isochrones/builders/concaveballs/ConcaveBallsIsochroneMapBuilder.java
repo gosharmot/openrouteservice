@@ -26,6 +26,7 @@ import org.heigit.ors.common.TravelRangeType;
 import org.heigit.ors.isochrones.GraphEdgeMapFinder;
 import org.heigit.ors.isochrones.IsochroneMap;
 import org.heigit.ors.isochrones.IsochroneSearchParameters;
+import org.heigit.ors.isochrones.IsochroneTracing;
 import org.heigit.ors.isochrones.builders.AbstractIsochroneMapBuilder;
 import org.heigit.ors.routing.graphhopper.extensions.AccessibilityMap;
 import org.locationtech.jts.geom.*;
@@ -54,7 +55,10 @@ public class ConcaveBallsIsochroneMapBuilder extends AbstractIsochroneMapBuilder
         double maxSpeed = determineMaxSpeed();
         double meanSpeed = determineMeanSpeed(maxSpeed);
 
-        AccessibilityMap edgeMap = GraphEdgeMapFinder.findEdgeMap(searchContext, parameters);
+        AccessibilityMap edgeMap;
+        try (var ignored = IsochroneTracing.phase("Find edges")) {
+            edgeMap = GraphEdgeMapFinder.findEdgeMap(searchContext, parameters);
+        }
 
         GHPoint3D point = edgeMap.getSnappedPosition();
 
@@ -78,7 +82,9 @@ public class ConcaveBallsIsochroneMapBuilder extends AbstractIsochroneMapBuilder
             sw.start();
         }
 
-        markDeadEndEdges(edgeMap);
+        try (var ignored = IsochroneTracing.phase("Mark dead ends")) {
+            markDeadEndEdges(edgeMap);
+        }
 
         if (LOGGER.isDebugEnabled()) {
             sw.stop();
@@ -118,7 +124,10 @@ public class ConcaveBallsIsochroneMapBuilder extends AbstractIsochroneMapBuilder
 
             double smoothingDistance = convertSmoothingFactorToDistance(parameters.getSmoothingFactor(), maxRadius);
 
-            GeometryCollection points = buildIsochrone(edgeMap, isoPoints, isoValue, prevCost, isochronesDifference, 0.85, smoothingDistance);
+            GeometryCollection points;
+            try (var ignored = IsochroneTracing.phase("Find points")) {
+                points = buildIsochrone(edgeMap, isoPoints, isoValue, prevCost, isochronesDifference, 0.85, smoothingDistance);
+            }
 
             if (LOGGER.isDebugEnabled()) {
                 sw.stop();
@@ -127,7 +136,9 @@ public class ConcaveBallsIsochroneMapBuilder extends AbstractIsochroneMapBuilder
                 sw.start();
             }
 
-            addIsochrone(isochroneMap, points, isoValue, meanRadius, smoothingDistance);
+            try (var ignored = IsochroneTracing.phase("Build concave hull")) {
+                addIsochrone(isochroneMap, points, isoValue, meanRadius, smoothingDistance);
+            }
 
             if (LOGGER.isDebugEnabled())
                 LOGGER.debug("Build concave hull total: " + sw.stop().getSeconds());
