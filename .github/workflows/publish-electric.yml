@@ -2,7 +2,7 @@ name: Publish electric-bike ORS to GHCR
 
 on:
   push:
-    branches: [main]
+    branches: [main, release/ors-10.2.0-electric-tracing]
   workflow_dispatch:
 
 permissions: {}
@@ -13,11 +13,13 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/gosharmot/openrouteservice
-  VERSION: 10.2.0-electric
+  VERSION: ${{ github.ref == 'refs/heads/main' && '10.2.0-electric' || '10.2.0-electric-tracing' }}
 
 jobs:
   build:
-    if: github.repository == 'gosharmot/openrouteservice' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'gosharmot/openrouteservice' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/ors-10.2.0-electric-tracing')
     permissions:
       contents: read
       packages: write
@@ -113,6 +115,8 @@ jobs:
           test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$GITHUB_SHA"
 
           # Update the rolling tag only after the numbered image passes verification.
-          docker buildx imagetools create -t "$IMAGE:$VERSION" "$image"
-          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw | cmp index.json -
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            docker buildx imagetools create -t "$IMAGE:$VERSION" "$image"
+            docker buildx imagetools inspect "$IMAGE:$VERSION" --raw | cmp index.json -
+          fi
           docker buildx imagetools inspect "$image" | tee -a "$GITHUB_STEP_SUMMARY"
